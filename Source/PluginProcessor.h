@@ -101,7 +101,9 @@ private:
     bool envStarted = false;
     float lastPhase = -1.0f;
     int lastBucket = -1;
-    float scEnv = 0.0f, scRelease = 0.0f;
+    float scEnv = 0.0f, scRelease = 0.0f;           // fast envelope: follows each hit
+    int scHold = 0, scHoldLen = 0;                   // peak hold, so low kick waves don't ripple the envelope
+    float scBase = 0.0f, scBaseAtt = 0.0f, scBaseRel = 0.0f;   // slow envelope: the recent background level
     bool scArmed = true;
     int samplesSinceTrigger = 1 << 30;
     std::atomic<double> bpm { 120.0 };
@@ -111,6 +113,8 @@ private:
     struct Biquad { float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0; };
     Biquad hp;
     float hpFreq = -1.0f;
+    Biquad scHp;                                    // sidechain detector: 100 Hz high-pass, hears each kick's attack
+    float sz1 = 0.0f, sz2 = 0.0f, scLvl = 0.0f, scLvlRel = 0.0f;   // scLvl: full-range level, for the threshold
     float z1[2] {}, z2[2] {};
     void updateHp (float freq);
 

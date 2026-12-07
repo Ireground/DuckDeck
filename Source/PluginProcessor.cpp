@@ -75,11 +75,21 @@ void DuckDeckProcessor::prepareToPlay (double sampleRate, int)
 {
     fs = sampleRate > 0 ? sampleRate : 48000.0;
     gainCoef = 1.0f - std::exp (-1.0f / (0.0002f * (float) fs));   // ~1 ms to settle on a jump: no clicks
-    scRelease = std::exp (-1.0f / (0.03f * (float) fs));
+    scRelease = std::exp (-1.0f / (0.010f * (float) fs));
+    scHoldLen = (int) (0.012 * fs);
+    scLvlRel = std::exp (-1.0f / (0.05f * (float) fs));
+    {
+        const double w0 = MathConstants<double>::twoPi * 100.0 / fs, cw = std::cos (w0), alpha = std::sin (w0) / MathConstants<double>::sqrt2;
+        const double a0 = 1.0 + alpha;
+        scHp.b0 = (float) ((1.0 + cw) * 0.5 / a0); scHp.b1 = (float) (-(1.0 + cw) / a0); scHp.b2 = scHp.b0;
+        scHp.a1 = (float) (-2.0 * cw / a0); scHp.a2 = (float) ((1.0 - alpha) / a0);
+    }
+    scBaseAtt = std::exp (-1.0f / (0.040f * (float) fs));
+    scBaseRel = std::exp (-1.0f / (0.060f * (float) fs));
     gain = 1.0f;
     envT = 1.0f; envStarted = false;
     lastPhase = -1.0f; lastBucket = -1;
-    scEnv = 0.0f; scArmed = true; samplesSinceTrigger = 1 << 30;
+    scEnv = 0.0f; scBase = 0.0f; scHold = 0; sz1 = sz2 = scLvl = 0.0f; scArmed = true; samplesSinceTrigger = 1 << 30;
     hpFreq = -1.0f;
     updateHp (getParam (ParamIDs::bandFreq));
     z1[0] = z1[1] = z2[0] = z2[1] = 0.0f;
@@ -275,12 +285,28 @@ void DuckDeckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
             }
             else
             {
-                float pk = 0.0f;
-                for (int c = 0; c < numSc; ++c) pk = jmax (pk, std::abs (sc[c][i]));
-                scEnv = jmax (pk, scEnv * scRelease);
+                // level (full range) decides "loud enough"; the attack detector listens above 100 Hz,
+                // where each kick's start stands out even when earlier kicks are still booming
+                float pk = 0.0f, mono = 0.0f;
+                for (int c = 0; c < numSc; ++c) { pk = jmax (pk, std::abs (sc[c][i])); mono += sc[c][i]; }
+                if (numSc > 1) mono *= 0.5f;
+                scLvl = jmax (pk, scLvl * scLvlRel);
+                const float h = scHp.b0 * mono + sz1;
+                sz1 = scHp.b1 * mono - scHp.a1 * h + sz2;
+                sz2 = scHp.b2 * mono - scHp.a2 * h;
+                const float hp = std::abs (h);
+                if (hp >= scEnv) { scEnv = hp; scHold = scHoldLen; }
+                else if (scHold > 0) --scHold;
+                else scEnv = jmax (hp, scEnv * scRelease);
+                const float bc = scEnv > scBase ? scBaseAtt : scBaseRel;
+                scBase = scEnv + (scBase - scEnv) * bc;
                 ++samplesSinceTrigger;
-                if (scArmed && scEnv >= thr && samplesSinceTrigger > minGap) { triggered = true; scArmed = false; }
-                else if (! scArmed && scEnv < thr * 0.5f) scArmed = true;
+                if (scArmed && scLvl >= thr && scEnv > scBase * 1.5f && scEnv >= thr * 0.3f && samplesSinceTrigger > minGap)
+                {
+                    triggered = true;
+                    scArmed = false;
+                }
+                else if (! scArmed && scEnv < scBase * 1.1f) scArmed = true;
             }
 
             if (triggered) { envT = 0.0f; envStarted = true; samplesSinceTrigger = 0; }
