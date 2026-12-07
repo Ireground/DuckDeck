@@ -168,12 +168,22 @@ void DuckDeckProcessor::finishCustomEdit (int slot)
 
 void DuckDeckProcessor::smoothCustom (int slot)
 {
-    float tmp[shapes::N];
-    for (int pass = 0; pass < 6; ++pass)
+    // three passes of a moving average about 4 % of the cycle wide (close to a Gaussian blur),
+    // so every press visibly rounds off corners and wobbles; press again for more
+    constexpr int radius = 10;
+    float cur[shapes::N], tmp[shapes::N];
+    for (int i = 0; i < shapes::N; ++i) cur[i] = getCustom (slot, i);
+    for (int pass = 0; pass < 3; ++pass)
     {
-        for (int i = 0; i < shapes::N; ++i) tmp[i] = getCustom (slot, i);
-        for (int i = 1; i < shapes::N - 1; ++i) setCustom (slot, i, 0.25f * tmp[i - 1] + 0.5f * tmp[i] + 0.25f * tmp[i + 1]);
+        for (int i = 0; i < shapes::N; ++i)
+        {
+            float sum = 0.0f;
+            for (int k = -radius; k <= radius; ++k) sum += cur[jlimit (0, shapes::N - 1, i + k)];
+            tmp[i] = sum / (float) (2 * radius + 1);
+        }
+        std::copy (tmp, tmp + shapes::N, cur);
     }
+    for (int i = 0; i < shapes::N; ++i) setCustom (slot, i, cur[i]);
     finishCustomEdit (slot);
 }
 
